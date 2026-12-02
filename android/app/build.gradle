@@ -33,8 +33,34 @@ android {
         versionName "0.1.0"
     }
 
+    // Android refuses to install an unsigned APK ("App not installed"), and the
+    // v0.16.0 release APK was exactly that: a release build with no signing
+    // config. Sign every release build so `assembleRelease` always yields an
+    // installable file.
+    //
+    // By default this uses personal-sideload.jks, a key committed to the repo
+    // so every build carries the same signature and a new build can update an
+    // old install in place (a fresh random key each build would force an
+    // uninstall, wiping the ~1.7 GB of extracted game data, every time). The
+    // key is public, so it only proves "built from this repo" -- fine for
+    // sideloading, wrong for anything distributed. Set the RS_KEYSTORE_*
+    // environment variables (e.g. from CI secrets) to sign with a private key.
+    signingConfigs {
+        release {
+            def envStore = System.getenv('RS_KEYSTORE_FILE')
+            storeFile envStore ? file(envStore) : file("${rootDir}/personal-sideload.jks")
+            storePassword System.getenv('RS_KEYSTORE_PASSWORD') ?: 'android'
+            keyAlias System.getenv('RS_KEY_ALIAS') ?: 'rs2012'
+            keyPassword System.getenv('RS_KEY_PASSWORD') ?: 'android'
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

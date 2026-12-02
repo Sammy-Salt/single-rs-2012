@@ -52,6 +52,22 @@ Requires an Android SDK. `local.properties` points at
 own SDK path. The debug APK is written to
 `app/build/outputs/apk/debug/app-debug.apk`.
 
+### Installable (signed) release build
+
+```sh
+cd android
+./gradlew :app:assembleRelease
+```
+
+The result is `app/build/outputs/apk/release/app-release.apk`, signed with
+`personal-sideload.jks` (a public, committed key, so rebuilds can update an
+existing install in place). Android will not install an unsigned APK, which is
+why the original v0.16.0 release file failed to install. To sign with your own
+private key instead, set `RS_KEYSTORE_FILE`, `RS_KEYSTORE_PASSWORD`,
+`RS_KEY_ALIAS` and `RS_KEY_PASSWORD`. The **Android build** GitHub Actions
+workflow does all of this for you: run it by hand and it publishes the signed
+APK to this repository's Releases page.
+
 `minSdk` is **26** (Android 8.0). The world server's dependency stack requires
 it: `undertow-core` — and `MethodHandle.invoke` generally — only dexes at API
 26 or above.
