@@ -38,8 +38,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # The ubuntu runner already ships an Android SDK. The android-actions
+      # setup step started failing ("Failed to find package 'tools'"), so just
+      # accept the licenses on the preinstalled one; Gradle fetches the rest.
+      - name: Accept Android SDK licenses
+        run: |
+          sdkmanager=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$sdkmanager" --licenses > /dev/null || true
       - name: Grant execute permission for gradlew
         working-directory: android
         run: chmod +x gradlew
