@@ -120,6 +120,7 @@ public final class AndroidLoader {
         clnt.init();
         clnt.start();
         Log.i(TAG, "boot: client engine started");
+        Diagnostics.note("client engine started");
     }
 
     /**
@@ -132,6 +133,7 @@ public final class AndroidLoader {
      */
     private static boolean startWorldServer() {
         Log.i(TAG, "boot: starting world server");
+        Diagnostics.note("starting world server");
         showStatus("Starting the world\u2026");
         try {
             Launcher.main(new String[0]);
@@ -148,6 +150,7 @@ public final class AndroidLoader {
             return false;
         }
         Log.i(TAG, "boot: world server listening on " + port);
+        Diagnostics.note("world server is listening");
         return true;
     }
 

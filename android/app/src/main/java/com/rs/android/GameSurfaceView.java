@@ -39,6 +39,11 @@ public class GameSurfaceView extends SurfaceView implements SurfaceHolder.Callba
     private final Paint statusPaint = new Paint();
     private final Rect srcRect = new Rect();
     private final Rect dstRect = new Rect();
+    /** Serialises every canvas lock: the engine thread and the diagnostics sampler both draw. */
+    private final Object drawLock = new Object();
+    private final Paint overlayPaint = new Paint();
+    private final Paint overlayBackground = new Paint();
+    private volatile long lastFrameMs;
 
     private boolean touchLogged;
     private boolean keyboardVisible;
@@ -100,6 +105,9 @@ public class GameSurfaceView extends SurfaceView implements SurfaceHolder.Callba
         statusPaint.setColor(Color.WHITE);
         statusPaint.setAntiAlias(true);
         statusPaint.setTextAlign(Paint.Align.CENTER);
+        overlayPaint.setColor(Color.YELLOW);
+        overlayPaint.setAntiAlias(true);
+        overlayBackground.setColor(0xB0000000);
 
         gestureDetector = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -403,23 +411,45 @@ public class GameSurfaceView extends SurfaceView implements SurfaceHolder.Callba
     /** Called by the engine thread each frame. */
     public void renderFrame(int[] pixels, int width, int height) {
         if (!surfaceReady || width <= 0 || height <= 0) return;
-        if (frameBitmap == null || frameBitmap.getWidth() != width || frameBitmap.getHeight() != height) {
-            if (frameBitmap != null) frameBitmap.recycle();
-            frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        synchronized (drawLock) {
+            if (frameBitmap == null || frameBitmap.getWidth() != width || frameBitmap.getHeight() != height) {
+                if (frameBitmap != null) frameBitmap.recycle();
+                frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            }
+            frameWidth = width;
+            frameHeight = height;
+            for (int i = 0; i < pixels.length && i < width * height; i++) {
+                pixels[i] = pixels[i] | 0xFF000000;
+            }
+            frameBitmap.setPixels(pixels, 0, width, 0, 0, width, height);
+            lastFrameMs = System.currentTimeMillis();
+            drawCurrentFrame();
         }
-        frameWidth = width;
-        frameHeight = height;
-        for (int i = 0; i < pixels.length && i < width * height; i++) {
-            pixels[i] = pixels[i] | 0xFF000000;
-        }
-        frameBitmap.setPixels(pixels, 0, width, 0, 0, width, height);
+    }
 
+    /**
+     * Redraws the last frame with a fresh overlay when the engine has stopped
+     * presenting, so a hung or dead engine still shows its diagnostics.
+     */
+    public void redrawIfStale() {
+        if (!surfaceReady) return;
+        if (System.currentTimeMillis() - lastFrameMs < 2000) return;
+        synchronized (drawLock) {
+            if (frameBitmap == null || frameBitmap.isRecycled()) return;
+            drawCurrentFrame();
+        }
+    }
+
+    /** Draws frameBitmap scaled to fit, then the diagnostics overlay. Caller holds drawLock. */
+    private void drawCurrentFrame() {
         Canvas canvas = null;
         SurfaceHolder holder = getHolder();
         try {
             canvas = holder.lockCanvas();
             if (canvas != null) {
                 canvas.drawColor(Color.BLACK);
+                int width = frameBitmap.getWidth();
+                int height = frameBitmap.getHeight();
                 srcRect.set(0, 0, width, height);
                 int availW = canvas.getWidth();
                 int availH = canvas.getHeight() - keyboardHeight;
@@ -431,9 +461,31 @@ public class GameSurfaceView extends SurfaceView implements SurfaceHolder.Callba
                 int dy = (availH - dh) / 2;
                 dstRect.set(dx, dy, dx + dw, dy + dh);
                 canvas.drawBitmap(frameBitmap, srcRect, dstRect, paint);
+                drawOverlay(canvas);
             }
         } finally {
             if (canvas != null) holder.unlockCanvasAndPost(canvas);
+        }
+    }
+
+    /** Diagnostics text over the top-left of the screen (see Diagnostics). */
+    private void drawOverlay(Canvas canvas) {
+        java.util.List<String> lines = Diagnostics.overlayLines();
+        float size = Math.max(14f, canvas.getWidth() / 46f);
+        overlayPaint.setTextSize(size);
+        float lineHeight = size * 1.2f;
+        float pad = size * 0.4f;
+        float widest = 0;
+        for (String line : lines) widest = Math.max(widest, overlayPaint.measureText(line));
+        widest = Math.min(widest, canvas.getWidth() - pad * 2);
+        canvas.drawRect(0, 0, widest + pad * 2, lines.size() * lineHeight + pad, overlayBackground);
+        float y = pad + size;
+        for (String line : lines) {
+            canvas.save();
+            canvas.clipRect(0, 0, canvas.getWidth(), canvas.getHeight());
+            canvas.drawText(line, pad, y, overlayPaint);
+            canvas.restore();
+            y += lineHeight;
         }
     }
 
@@ -444,17 +496,20 @@ public class GameSurfaceView extends SurfaceView implements SurfaceHolder.Callba
      */
     public void drawStatus(String message) {
         if (!surfaceReady) return;
-        Canvas canvas = null;
-        SurfaceHolder holder = getHolder();
-        try {
-            canvas = holder.lockCanvas();
-            if (canvas == null) return;
-            canvas.drawColor(Color.BLACK);
-            statusPaint.setTextSize(Math.max(16f, canvas.getWidth() / 28f));
-            float y = canvas.getHeight() / 2f - (statusPaint.descent() + statusPaint.ascent()) / 2f;
-            canvas.drawText(message, canvas.getWidth() / 2f, y, statusPaint);
-        } finally {
-            if (canvas != null) holder.unlockCanvasAndPost(canvas);
+        synchronized (drawLock) {
+            Canvas canvas = null;
+            SurfaceHolder holder = getHolder();
+            try {
+                canvas = holder.lockCanvas();
+                if (canvas == null) return;
+                canvas.drawColor(Color.BLACK);
+                statusPaint.setTextSize(Math.max(16f, canvas.getWidth() / 28f));
+                float y = canvas.getHeight() / 2f - (statusPaint.descent() + statusPaint.ascent()) / 2f;
+                canvas.drawText(message, canvas.getWidth() / 2f, y, statusPaint);
+                drawOverlay(canvas);
+            } finally {
+                if (canvas != null) holder.unlockCanvasAndPost(canvas);
+            }
         }
     }
 

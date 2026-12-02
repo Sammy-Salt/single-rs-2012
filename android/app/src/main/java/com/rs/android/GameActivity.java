@@ -22,6 +22,7 @@ public class GameActivity extends Activity {
         hideSystemUI();
 
         Log.i(AndroidLoader.TAG, "activity: onCreate");
+        Diagnostics.start(this);
         AndroidPlatform.init(this);
 
         surfaceView = new GameSurfaceView(this);
@@ -40,6 +41,7 @@ public class GameActivity extends Activity {
                 AndroidLoader.boot(loader);
             } catch (Throwable t) {
                 Log.e(AndroidLoader.TAG, "activity: game thread died", t);
+                Diagnostics.note("GAME THREAD DIED: " + Diagnostics.describe(t));
             } finally {
                 GameBridge.running = false;
                 Log.i(AndroidLoader.TAG, "activity: game thread exited");
