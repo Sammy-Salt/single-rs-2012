@@ -1,0 +1,124 @@
+name: Android build
+
+on:
+  workflow_dispatch:
+    inputs:
+      with-cache:
+        description: "Bundle the game cache and publish a signed, installable APK (~860 MB) to this repo's Releases"
+        type: boolean
+        required: false
+        default: true
+  pull_request:
+    paths:
+      - "android/**"
+      - "darkan-client/**"
+      - "darkan-world-server/**"
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+
+# Publishing the APK creates a Release in this repo.
+permissions:
+  contents: write
+
+env:
+  # The game cache is not in git; it ships inside the upstream desktop release
+  # archives. Fork builds pull it from there rather than from this repo's own
+  # (empty) Releases page.
+  UPSTREAM_REPO: kennethyork/single-rs-2012
+  UPSTREAM_TAG: v0.16.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Grant execute permission for gradlew
+        working-directory: android
+        run: chmod +x gradlew
+
+      # An 860 MB APK plus a 1 GB tarball needs more than the runner's default
+      # free space once Gradle's intermediates are counted.
+      - name: Free disk space
+        if: inputs.with-cache
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc
+          df -h /
+
+      # Pull the cache back out of the upstream release's Linux bundle. Tries
+      # the pinned tag first and falls back to the newest upstream release.
+      - name: Download the game cache
+        if: inputs.with-cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset=$(gh release view "$UPSTREAM_TAG" --repo "$UPSTREAM_REPO" --json assets \
+            --jq '.assets[] | select(.name | endswith("-linux-x64.tar.gz")) | .name' | head -1 || true)
+          if [ -n "$asset" ]; then
+            echo "Downloading $asset from $UPSTREAM_REPO@$UPSTREAM_TAG"
+            gh release download "$UPSTREAM_TAG" --repo "$UPSTREAM_REPO" --pattern "$asset" --output release.tar.gz
+          else
+            echo "No Linux bundle on $UPSTREAM_TAG; using the latest $UPSTREAM_REPO release"
+            gh release download --repo "$UPSTREAM_REPO" --pattern '*-linux-x64.tar.gz' --output release.tar.gz
+          fi
+          tar -xzf release.tar.gz --wildcards '*/cache/main_file_cache.*' --strip-components=2
+          rm release.tar.gz
+          mkdir -p darkan-cache
+          mv main_file_cache.* darkan-cache/
+          ls -la darkan-cache
+          du -sh darkan-cache
+
+      # By default (push / pull request) the ~840 MB cache is left out: a
+      # cache-less APK still verifies that the client and world server compile,
+      # dex and package. Run this workflow by hand (with-cache on) to get one
+      # that can actually start a world.
+      #
+      # Both branches must be non-empty: an empty string is falsy in a GitHub
+      # expression, so `cond && '' || 'x'` always yields 'x'.
+      - name: Build signed release APK
+        working-directory: android
+        run: |
+          ./gradlew :app:assembleRelease \
+            ${{ inputs.with-cache && '-Pdarkan.bundleCache=true' || '-Pdarkan.bundleCache=false' }}
+          ls -la app/build/outputs/apk/release/
+
+      # Fail the build, rather than ship another unsigned file, if the APK has
+      # no valid signature.
+      - name: Verify the APK signature
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner=$(ls "$sdk"/build-tools/*/apksigner | sort -V | tail -1)
+          "$apksigner" verify --verbose --print-certs android/app/build/outputs/apk/release/app-release.apk
+
+      # Release assets download as a plain .apk, which is what a phone needs.
+      # (Workflow artifacts always download as a .zip.)
+      - name: Publish APK to Releases
+        if: inputs.with-cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk Single-RS-2012-android-signed.apk
+          gh release create "android-${{ github.run_number }}" Single-RS-2012-android-signed.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Android signed build #${{ github.run_number }}" \
+            --notes "Signed, installable build with the game cache bundled. Sideload Single-RS-2012-android-signed.apk; it needs roughly 3 GB free during install and first launch."
+
+      # Compile-check runs (no cache) keep the APK as a short-lived workflow
+      # artifact instead.
+      - name: Upload APK
+        if: ${{ !inputs.with-cache }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: single-rs-2012-release-apk-no-cache
+          path: android/app/build/outputs/apk/release/*.apk
+          compression-level: 0
+          retention-days: 30
