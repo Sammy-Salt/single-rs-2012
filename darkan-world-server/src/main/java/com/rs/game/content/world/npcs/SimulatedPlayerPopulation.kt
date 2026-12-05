@@ -94,6 +94,16 @@ object SimulatedPlayerPopulationManager {
             return
         }
 
+        // Embedders with little memory (the Android port runs the world inside a
+        // 512 MB heap) cap the population with this property. Every simulated
+        // player is a full Player, and their regions are spread across the map,
+        // which keeps that many areas' chunks and NPCs loaded at once.
+        val limit = System.getProperty("darkan.simulatedPlayers.max")?.toIntOrNull()
+        if (limit != null && limit <= 0) {
+            Logger.info(javaClass, "load", "Simulated-player population is capped at 0 by darkan.simulatedPlayers.max")
+            return
+        }
+
         economySettings = population.economy
         companionSettings = population.companions
         activitySettings = population.activities
@@ -101,7 +111,9 @@ object SimulatedPlayerPopulationManager {
         SimulatedPlayerOllama.configure()
 
         val usedNames = HashSet<String>()
-        val definitions = population.bots + population.regions.flatMap(::generateRegion)
+        val definitions = (population.bots + population.regions.flatMap(::generateRegion)).let { all ->
+            if (limit != null) all.take(limit) else all
+        }
         definitions.forEach { definition ->
             val normalizedName = definition.name.trim().lowercase()
             if (normalizedName.isEmpty()) {

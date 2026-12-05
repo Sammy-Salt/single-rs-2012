@@ -471,7 +471,7 @@ public class GameSurfaceView extends SurfaceView implements SurfaceHolder.Callba
     /** Diagnostics text over the top-left of the screen (see Diagnostics). */
     private void drawOverlay(Canvas canvas) {
         java.util.List<String> lines = Diagnostics.overlayLines();
-        float size = Math.max(14f, canvas.getWidth() / 46f);
+        float size = Math.max(14f, canvas.getWidth() / 60f);
         overlayPaint.setTextSize(size);
         float lineHeight = size * 1.2f;
         float pad = size * 0.4f;

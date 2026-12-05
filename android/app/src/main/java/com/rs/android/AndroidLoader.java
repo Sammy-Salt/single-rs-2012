@@ -86,6 +86,10 @@ public final class AndroidLoader {
         // Android. worldConfig.json ships with singlePlayer false, but
         // Settings.isSinglePlayer() ORs in this property.
         System.setProperty("darkan.singlePlayer", "true");
+        // The phone gives this process a 512 MB heap, against the 3 GB the
+        // desktop launcher asks for. The simulated players spread across 21
+        // regions were enough on their own to exhaust it, so start without them.
+        System.setProperty("darkan.simulatedPlayers.max", "0");
         System.setProperty("darkan.save.path", AndroidPlatform.getSaveDir());
         new File(AndroidPlatform.getSaveDir()).mkdirs();
         // Android reports java.version as "0", which the client parses into a

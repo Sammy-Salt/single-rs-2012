@@ -66,7 +66,7 @@ final class Diagnostics {
         System.setOut(new PrintStream(new LineTee(System.out, false), true));
         System.setErr(new PrintStream(new LineTee(System.err, true), true));
 
-        note("DIAG BUILD 1: " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
+        note("DIAG BUILD 2: " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + "), heap limit " + maxMb() + " MB");
 
         Thread sampler = new Thread(Diagnostics::sampleLoop, "RS2012-Diagnostics");
@@ -76,7 +76,9 @@ final class Diagnostics {
 
     /** Records a milestone or error; shown on screen and written to the file. */
     static void note(String message) {
-        String line = "+" + ((System.currentTimeMillis() - startMs) / 1000) + "s " + message;
+        Runtime rt = Runtime.getRuntime();
+        long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+        String line = "+" + ((System.currentTimeMillis() - startMs) / 1000) + "s [" + usedMb + "MB] " + message;
         synchronized (events) {
             events.addLast(line);
             while (events.size() > MAX_EVENTS) events.removeFirst();
@@ -131,6 +133,7 @@ final class Diagnostics {
                 Runtime rt = Runtime.getRuntime();
                 long used = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
                 heapLine = "heap " + used + "/" + maxMb() + " MB";
+                trimIfTight(used);
                 boolean snapshot = System.currentTimeMillis() - lastSnapshot >= SNAPSHOT_MS;
                 sampleThreads(snapshot);
                 if (snapshot) {
@@ -146,6 +149,27 @@ final class Diagnostics {
             } catch (Throwable ignored) {
                 // Keep sampling whatever happens.
             }
+        }
+    }
+
+    private static long lastTrimMs;
+
+    /**
+     * Safety valve: the server only trims its caches every ten minutes, far
+     * too slow for a 512 MB heap. When the heap is nearly full, drop the
+     * server's reloadable definition and chunk caches and collect.
+     */
+    private static void trimIfTight(long usedMb) {
+        long now = System.currentTimeMillis();
+        if (usedMb * 100 < maxMb() * 80 || now - lastTrimMs < 20000) return;
+        lastTrimMs = now;
+        try {
+            com.rs.Launcher.cleanMemory(true);
+            Runtime rt = Runtime.getRuntime();
+            long after = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+            note("trimmed caches: " + usedMb + " -> " + after + " MB");
+        } catch (Throwable t) {
+            note("trim failed: " + describe(t));
         }
     }
 
